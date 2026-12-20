@@ -1,0 +1,19 @@
+{
+  "name": "savesync-decky",
+  "version": "1.0.0",
+  "description": "SaveSync plugin for Decky Loader",
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "rollup -c"
+  },
+  "devDependencies": {
+    "@decky/rollup": "^1.1.0",
+    "@decky/ui": "^4.10.0",
+    "@decky/api": "^1.1.0",
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0",
+    "react-icons": "^5.0.1",
+    "rollup": "^4.18.0",
+    "typescript": "^5.4.5"
+  }
+}
