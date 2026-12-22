@@ -73,13 +73,15 @@ class RcloneInstallerThread(QThread):
             self.target_dir.mkdir(parents=True, exist_ok=True)
             suffix = "windows-amd64.zip" if sys.platform == "win32" else "linux-amd64.zip"
             exe_name = "rclone.exe" if sys.platform == "win32" else "rclone"
-            primary_url = "https://" + "downloads.rclone.org/rclone-current-" + suffix
             zip_path = self.target_dir / "rclone_dl.zip"
 
+            gh_direct = "https://github.com" + f"rclone/rclone/releases/download/v1.68.2/rclone-v1.68.2-{suffix}"
+            rc_direct = "https://rclone.org" + f"rclone-current-{suffix}"
+
             try:
-                self._download_file(primary_url, zip_path)
+                self._download_file(gh_direct, zip_path)
             except Exception:
-                self._download_file(self._get_github_asset_url(suffix), zip_path)
+                self._download_file(rc_direct, zip_path)
 
             final_bin = self.target_dir / exe_name
             with zipfile.ZipFile(zip_path, "r") as zf:
@@ -97,6 +99,7 @@ class RcloneInstallerThread(QThread):
             self.finished_ok.emit(str(final_bin))
         except Exception as e:
             self.failed.emit(repr(e))
+
 class AuthThread(QThread):
     finished_ok = Signal(str)
     failed = Signal(str)

@@ -450,6 +450,97 @@ class SyncEngine:
         self.save_config()
         self.reload_watchers()
 
+        def _find_prefix_candidates(self, appid: str) -> list[str]:
+        """Сканирует пользовательские папки внутри конкретного префикса Proton (compatdata/<appid>)."""
+        if not appid or sys.platform == "win32":
+            return []
+        roots = [
+            Path.home() / ".local/share/Steam/steamapps/compatdata" / appid / "pfx",
+            Path.home() / ".steam/steam/steamapps/compatdata" / appid / "pfx",
+        ]
+        media_dir = Path("/run/media")
+        if media_dir.exists():
+            for m in media_dir.iterdir():
+                if m.is_dir():
+                    roots.append(m / "steamapps/compatdata" / appid / "pfx")
+                    for sub in m.iterdir():
+                        if sub.is_dir():
+                            roots.append(sub / "steamapps/compatdata" / appid / "pfx")
+
+        ignored = {"microsoft", "windows", "common files", "temp", "steam", "valve", "nvidia", "amd", "intel", "directx", "dotnet", "default", "public"}
+        sub_locs = [
+            Path("drive_c/users/steamuser/Documents/My Games"),
+            Path("drive_c/users/steamuser/Documents"),
+            Path("drive_c/users/steamuser/AppData/Local"),
+            Path("drive_c/users/steamuser/AppData/Roaming"),
+            Path("drive_c/users/steamuser/Saved Games"),
+        ]
+        found = []
+        for pfx in roots:
+            if not pfx.exists():
+                continue
+            for rel in sub_locs:
+                base = pfx / rel
+                if not base.exists():
+                    continue
+                for item in base.iterdir():
+                    if item.is_dir() and item.name.lower() not in ignored and not item.name.startswith("."):
+                        if item.name.lower() == "my games":
+                            continue
+                        p_str = str(item.resolve())
+                        if p_str not in found:
+                            found.append(p_str)
+        return found
+
+    def auto_add_from_decky(self, name: str, appid: str = "", collection: str = "", chosen_path: str = "") -> dict:
+        """Автоматически находит сохранения игры в Gaming Mode и привязывает её к облаку."""
+        clean_name = name.strip() or f"Game_{appid}"
+        col = collection.strip() or self.config.get("active_collection", "my_games")
+
+        # 1. Если путь уже выбран пользователем из предложенных кандидатов
+        target_path = chosen_path.strip()
+
+        # 2. Иначе ищем в базе Ludusavi (по AppID или названию) с подстановкой префикса Proton
+        if not target_path:
+            pfx_dir = ""
+            if appid and sys.platform != "win32":
+                cand_pfx = Path.home() / ".local/share/Steam/steamapps/compatdata" / str(appid) / "pfx"
+                if cand_pfx.exists():
+                    pfx_dir = str(cand_pfx)
+
+            db_rec = self.ludusavi_mgr.lookup_game(clean_name, appid)
+            if db_rec:
+                resolved = self.ludusavi_mgr.resolve_templates(db_rec.get("paths", []), prefix_dir=pfx_dir)
+                if resolved:
+                    target_path = resolved[0]
+
+        # 3. Проверяем OpenMW (если это Morrowind / OpenMW)
+        if not target_path and any(w in clean_name.lower() for w in ("morrowind", "openmw")):
+            for omw in (Path.home() / ".var/app/org.openmw.OpenMW/data/openmw/saves", Path.home() / ".local/share/openmw/saves"):
+                if omw.exists():
+                    target_path = str(omw.resolve())
+                    break
+
+        # 4. Сканируем папки внутри префикса Proton этой игры
+        if not target_path and appid:
+            candidates = self._find_prefix_candidates(str(appid))
+            if len(candidates) == 1:
+                target_path = candidates[0]
+            elif len(candidates) > 1:
+                return {"ok": False, "need_choice": True, "candidates": candidates}
+
+        if not target_path or not Path(target_path).exists():
+            return {"ok": False, "error": "Папка сохранений не найдена автоматически. Добавьте игру в Desktop Mode."}
+
+        # Проверяем, не добавлена ли уже эта папка
+        if any(Path(g["local_path"]).resolve() == Path(target_path).resolve() for g in self.config["games"] if Path(g["local_path"]).exists()):
+            return {"ok": False, "error": "Эта игра уже добавлена в SaveSync."}
+
+        clean_folder = "_".join(filter(None, "".join(c if c.isalnum() or c in ("-", "_") else "_" for c in clean_name).split("_"))) or "Game_Saves"
+        cloud_path = f"{self.manifest_mgr._base_root()}/{col}/{clean_folder}"
+        self.add_game(clean_name, target_path, cloud_path, steam_appid=str(appid or ""))
+        return {"ok": True, "local_path": target_path, "cloud_path": cloud_path}
+
 def start_local_api(engine: SyncEngine):
     class ApiHandler(BaseHTTPRequestHandler):
         def _send_json(self, code: int, payload: dict):
@@ -460,13 +551,33 @@ def start_local_api(engine: SyncEngine):
             self.end_headers()
             self.wfile.write(body)
 
+        def _read_json(self) -> dict:
+            length = int(self.headers.get("Content-Length", 0))
+            if length <= 0:
+                return {}
+            try:
+                return json.loads(self.rfile.read(length).decode("utf-8"))
+            except Exception:
+                return {}
+
         def do_GET(self):
             if self.path == "/status":
                 games_info = []
                 for g in engine.config["games"]:
                     st = engine.statuses.get(g["id"], {"status": "—", "last_sync": "—"})
                     games_info.append({**g, **st})
-                self._send_json(200, {"ok": True, "games": games_info})
+                self._send_json(200, {
+                    "ok": True,
+                    "active_collection": engine.config.get("active_collection", "my_games"),
+                    "games": games_info
+                })
+            elif self.path == "/collections":
+                cols = engine.manifest_mgr.list_collections_in_base()
+                self._send_json(200, {
+                    "ok": True,
+                    "active": engine.config.get("active_collection", "my_games"),
+                    "collections": cols
+                })
             else:
                 self._send_json(404, {"ok": False, "error": "Not found"})
 
@@ -474,6 +585,15 @@ def start_local_api(engine: SyncEngine):
             if self.path == "/sync-all":
                 engine.sync_all("both")
                 self._send_json(200, {"ok": True})
+            elif self.path == "/auto-add":
+                data = self._read_json()
+                res = engine.auto_add_from_decky(
+                    name=data.get("name", ""),
+                    appid=str(data.get("appid", "")),
+                    collection=data.get("collection", ""),
+                    chosen_path=data.get("chosen_path", "")
+                )
+                self._send_json(200, res)
             elif self.path.startswith("/sync/"):
                 gid = self.path.split("/sync/", 1)[1]
                 threading.Thread(target=engine.sync_game, args=(gid, "both"), daemon=True).start()
@@ -498,6 +618,7 @@ def start_local_api(engine: SyncEngine):
         engine.log(f"Локальный API запущен на http://127.0.0.1:{API_PORT}")
     except Exception as e:
         engine.log(f"[Внимание] Не удалось запустить локальный API: {e}")
+
 
 class MainWindow(QMainWindow):
     def __init__(self, engine: SyncEngine, signals: SyncSignals):
