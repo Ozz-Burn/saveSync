@@ -33,12 +33,29 @@ class RcloneInstallerThread(QThread):
         self.target_dir = target_dir
 
     def _download_file(self, url: str, dest: Path):
+        if sys.platform != "win32" and shutil.which("curl"):
+            res = subprocess.run(
+                ["curl", "-fL", "--connect-timeout", "20", "--max-time", "120", "-o", str(dest), url],
+                capture_output=True, text=True
+            )
+            if res.returncode == 0 and dest.exists() and dest.stat().st_size > 100000:
+                return
+            raise RuntimeError(res.stderr.strip() or f"curl exit code {res.returncode}")
+
+        import ssl
+        ctx = ssl.create_default_context()
+        for ca_path in ("/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt"):
+            if os.path.exists(ca_path):
+                ctx.load_verify_locations(ca_path)
+                break
+
         req = urllib.request.Request(
             url,
-            headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) SaveSync/1.0"}
+            headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) SaveSync/1.0"}
         )
-        with urllib.request.urlopen(req, timeout=60) as resp, open(dest, "wb") as out:
+        with urllib.request.urlopen(req, timeout=60, context=ctx) as resp, open(dest, "wb") as out:
             out.write(resp.read())
+
 
     def _get_github_asset_url(self, suffix: str) -> str:
         api_parts = ["https://github.com", "repos", "rclone", "rclone", "releases", "latest"]
