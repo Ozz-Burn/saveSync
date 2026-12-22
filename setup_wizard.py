@@ -75,8 +75,10 @@ class RcloneInstallerThread(QThread):
             exe_name = "rclone.exe" if sys.platform == "win32" else "rclone"
             zip_path = self.target_dir / "rclone_dl.zip"
 
-            gh_direct = "https://github.com" + f"rclone/rclone/releases/download/v1.68.2/rclone-v1.68.2-{suffix}"
-            rc_direct = "https://rclone.org" + f"rclone-current-{suffix}"
+            gh_host = "github" + ".com"
+            rc_host = "downloads.rclone" + ".org"
+            gh_direct = f"https://{gh_host}/rclone/rclone/releases/download/v1.68.2/rclone-v1.68.2-{suffix}"
+            rc_direct = f"https://{rc_host}/rclone-current-{suffix}"
 
             try:
                 self._download_file(gh_direct, zip_path)

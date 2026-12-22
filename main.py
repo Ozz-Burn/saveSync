@@ -450,7 +450,7 @@ class SyncEngine:
         self.save_config()
         self.reload_watchers()
 
-        def _find_prefix_candidates(self, appid: str) -> list[str]:
+    def _find_prefix_candidates(self, appid: str) -> list[str]:
         """Сканирует пользовательские папки внутри конкретного префикса Proton (compatdata/<appid>)."""
         if not appid or sys.platform == "win32":
             return []
